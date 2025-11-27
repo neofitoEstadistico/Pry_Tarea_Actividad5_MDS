@@ -1,0 +1,815 @@
+---
+title: "Modelos Estadísticos Multivariados"
+format: pdf
+pdf-engine: lualatex
+toc: false
+number-sections: true
+geometry: [margin=2.5cm]
+editor: 
+  markdown: 
+    wrap: 72
+header-includes:
+  - \usepackage{eso-pic}
+  - \usepackage{graphicx}
+  - \usepackage{xcolor}    
+---
+
+\AddToShipoutPictureBG*{%
+  \color{green!15}%
+  \AtPageLowerLeft{%
+    \rule{\paperwidth}{\paperheight}%
+  }%
+}
+
+\begin{center}
+\vspace*{2cm}
+{\Huge \textbf{Escalamiento multidimensional}}\\[1cm]
+{\Large Miguel Antonio Araujo González}\\[0.5cm]
+{\large Noviembre 2025}\\[2cm]
+\includegraphics[width=0.7\textwidth]{Portada_MDS.jpg}
+\end{center}
+
+\vfill
+\newpage
+\ClearShipoutPictureBG
+
+1.En muchas situaciones las variables que se observan sobre un conjunto de 
+individuos son de naturaleza binaria. En estos casos para poder disponer de una 
+matriz de distancias entre individuos se utilizan coeficientes de similaridad. 
+El coeficiente de similaridad entre el individuo *i* y el individuo *j*, 
+$s_{ij}$, se calcula a partir de las frecuencias:
+
+- a="número de variables con respuesta 1 en ambos individuos"
+
+- b="número de variables con respuesta 0 en el primer individuo y con respuesta 1 
+en el segundo individuo"
+
+- c="número de variables con respuesta 1 en el primer individuo y con respuesta 0 
+en el segundo individuo"
+
+- d="número de variables con respuesta 0 en ambos individuos"
+
+Existen muchos coeficientes de similaridad, pero los de Sokal-Michener y de 
+Jacard son especialmente interesantes porque dan lugar a una configuración 
+euclidiana. Se definen como:
+
+$$Sokal - Michener: s_{ik} = \frac{a + d}{p}, 
+Jacard: s_{ik}=\frac{a}{a + b + c}$$
+
+donde $p$ es el número de variables observadas. Aplicando uno de estos 
+coeficientes a un conjunto de $n$ individuos se obtiene una matriz de 
+similaridades $S = {s_{ij}}_{nxn}$. Utilizando la siguiente transformación
+podemos convertir la matriz de similaridades a una matriz de distancias: 
+
+$$D^2 = 2(1_n1'_n - S)$$
+Se considera el siguiente conjunto de 6 individuos formado por 5 animales, león,
+jirafa, vaca, oveja, gato doméstico, junto con el hombre. Se miden 6 variables 
+binarias sobre estos individuos: 
+
+- $X_1$= tiene cola
+- $X_2$= es salvaje
+- $X_3$= tiene el cuello largo
+- $X_4$= es animal de granja
+- $X_5$= es carnívoro 
+- $X_6$= camina sobre 4 patas.
+
+(a) Obtenga la matriz de datos
+
+
+```{r}
+# Cargar librerías necesarias
+library(MASS)  # Para cmdscale
+library(ggplot2)  # Para visualización
+library(reshape2)  # Para manipulación de datos
+library(knitr)  # Para tablas kable (tablas bonitas)
+library(smacof)  # Para MDS (mínimos cuadrados)
+library(vegan)  # Para análisis de Procrustes
+library(cluster)  # Para Gower
+library(ggrepel)  # Para evitar superposición de etiquetas
+
+# Gráficas de las tres configuraciones
+crear_grafica_mds <- function(mds_result, titulo) {
+  # Extraer configuración de manera segura
+  if (!is.null(mds_result$conf)) {
+    config <- mds_result$conf
+  } else {
+    # Si no existe 'conf', intentar con 'points'
+    config <- mds_result$points
+  }
+  
+  df <- as.data.frame(config)
+  df$University <- universidades$UniversityCollege
+  colnames(df)[1:2] <- c("Dim1", "Dim2")
+  
+  ggplot(df, aes(x = Dim1, y = Dim2, label = University)) +
+    geom_point(color = "red", size = 2) +
+    geom_text(vjust = -0.8, size = 3, check_overlap = TRUE) +
+    ggtitle(titulo) +
+    theme_minimal()
+}
+
+
+# Función para crear gráficas MDS con estilo uniforme
+crear_grafica_mds_uniforme <- function(mds_df, titulo, color = "blue") {
+  ggplot(mds_df, aes(x = Dim1, y = Dim2, label = Animal)) +
+    geom_point(color = color, size = 3) +
+    geom_text_repel(size = 3.5, max.overlaps = 20, box.padding = 0.5) +
+    ggtitle(titulo) +
+    xlab("Dim1") +
+    ylab("Dim2") +
+    theme_minimal() +
+    theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+          panel.grid.major = element_line(color = "gray90"),
+          panel.grid.minor = element_blank())
+}
+
+# Función para calcular coeficiente de Sokal-Michener
+# de acuerdo a los materiales de clase y la definición dada
+fsokal_michener <- function(x, y) 
+{
+  a <- sum(x == 1 & y == 1)
+  d <- sum(x == 0 & y == 0)
+  p <- length(x)
+  return((a + d) / p)
+}
+# Función para calcular coeficiente de Jacard
+# de acuerdo a los materiales de clase y la definición dada
+fjacard <- function(x, y)
+{
+  a <- sum(x == 1 & y == 1)
+  b <- sum(x == 0 & y == 1)
+  c <- sum(x == 1 & y == 0)
+  return(a / (a + b + c))
+}
+
+
+# Definir la matriz de datos, donde tenemos la correspondencia de filas y columnas
+# y las características de cada animal
+
+datos <- matrix(c(
+  1, 1, 0, 0, 1, 1,  # León
+  1, 1, 1, 0, 0, 1,  # Jirafa
+  0, 0, 0, 1, 0, 1,  # Vaca
+  0, 0, 0, 1, 0, 1,  # Oveja
+  1, 0, 0, 0, 1, 1,  # Gato doméstico
+  0, 0, 0, 0, 1, 1   # Hombre
+), nrow=6, byrow=TRUE)
+rownames(datos) <- c("León", "Jirafa", "Vaca", "Oveja", "Gato doméstico", "Hombre")
+colnames(datos) <- c("X1", "X2", "X3", "X4", "X5", "X6")
+data <- as.data.frame(datos)
+#Lo mostramos con una tabla kable
+kable(data, caption = "Matriz de datos de animales y sus características binarias")
+```  
+(b) Calcule los coeficientes de similaridad de Sokal-Michener y de Jacard para 
+cada par de individuos y obtenga las matrices de distancias asociadas
+```{r}
+# Calcular matrices de similaridad
+n <- nrow(data)
+# Creamos las matrices con 0s
+sokal_matriz <- matrix(0, n, n)
+jacard_matriz <- matrix(0, n, n)
+for (i in 1:n) {
+  for (j in 1:n) {
+    sokal_matriz[i, j] <- fsokal_michener(data[i, ], data
+[j, ])
+    jacard_matriz[i, j] <- fjacard(data[i, ], data[j, ])
+  }
+}
+rownames(sokal_matriz) <- rownames(data)
+colnames(sokal_matriz) <- rownames(data)
+rownames(jacard_matriz) <- rownames(data)
+colnames(jacard_matriz) <- rownames(data)
+
+# Mostrar matrices de similaridad
+cat("=== MATRIZ DE SIMILARIDAD SOKAL-MICHENER ===\n")
+print(round(sokal_matriz, 3))
+cat("\n=== MATRIZ DE SIMILARIDAD JACARD ===\n")
+print(round(jacard_matriz, 3))
+
+# Convertir matrices de similaridad a matrices de distancias
+sokal_distance <- as.dist(sqrt(2 * (1 - sokal_matriz)))
+jacard_distance <- as.dist(sqrt(2 * (1 - jacard_matriz)))
+
+# Mostrar matrices de distancias
+cat("\n=== MATRIZ DE DISTANCIAS SOKAL-MICHENER ===\n")
+print(round(as.matrix(sokal_distance), 3))
+cat("\n=== MATRIZ DE DISTANCIAS JACARD ===\n")
+print(round(as.matrix(jacard_distance), 3))
+
+# Aplicar escalamiento multidimensional clásico
+sokal_mds <- cmdscale(sokal_distance, k = 2, eig = TRUE)
+jacard_mds <- cmdscale(jacard_distance, k = 2, eig = TRUE)
+
+# Calcular varianza explicada
+var_exp_sokal <- sum(sokal_mds$eig[1:2]) / sum(sokal_mds$eig[sokal_mds$eig > 0]) * 100
+var_exp_jacard <- sum(jacard_mds$eig[1:2]) / sum(jacard_mds$eig[jacard_mds$eig > 0]) * 100
+
+cat("\n=== VARIANZA EXPLICADA ===\n")
+cat("Sokal-Michener:", round(var_exp_sokal, 1), "%\n")
+cat("Jacard:", round(var_exp_jacard, 1), "%\n")
+
+# Convertir a data frames para ggplot
+sokal_mds_df <- data.frame(
+  Dim1 = sokal_mds$points[, 1],
+  Dim2 = sokal_mds$points[, 2],
+  Animal = rownames(data)
+)
+
+jacard_mds_df <- data.frame(
+  Dim1 = jacard_mds$points[, 1],
+  Dim2 = jacard_mds$points[, 2],
+  Animal = rownames(data)
+)
+
+# Visualizar resultados con estilo uniforme
+grafica_sokal <- crear_grafica_mds_uniforme(
+  sokal_mds_df, 
+  paste("MDS - Distancia Sokal-Michener\n(", round(var_exp_sokal, 1), "% varianza explicada)"),
+  "darkblue"
+)
+
+grafica_jacard <- crear_grafica_mds_uniforme(
+  jacard_mds_df,
+  paste("MDS - Distancia Jacard\n(", round(var_exp_jacard, 1), "% varianza explicada)"),
+  "darkred"
+)
+
+# Mostrar gráficas
+print(grafica_sokal)
+print(grafica_jacard)
+```
+
+Tal y como se observa en las gráficas obtenidas (mismas que se vieron en el 
+transcurso de las clase), lascconfiguraciones MDS obtenidas utilizando los 
+coeficientes de similaridad de Sokal-Michener así como las de Jacard 
+son **idénticas** en términos de la disposición relativa de los animales en 
+estudio. Esto es debido a que ambos coeficientes capturan las
+similitudes entre los animales de manera similar. En ambas configuraciones, 
+los animales que comparten características similares tienden a **agruparse**, 
+mientras que aquellos que tienen diferencias significativas se encuentran más 
+alejados entre sí. Por ejemplo,animales como el león y el gato doméstico, que 
+son carnívoros y tienen cola, se posicionan más cerca uno del otro en ambas 
+representaciones, al igual que la oveja y la vaca de acuerdo a las variables. 
+que entraron al estudio se superponen una con otra.
+
+2. En el 2008 se registraron los delitos donde se involucraron estudiantes de 
+las diferentes universidades (Universidades.csv). ¿Habrá similaridades entre 
+algunas de las universidades? Para responder esto realiza lo siguiente:
+
+(a) Realiza un cálculo de los crímenes per cápita por universidad.
+```{r}
+# Cargar datos -uso proyectos, y en el directorio pongo el archivo que se 
+# va a usar)
+universidades <- read.csv("Universidades.csv")
+# (a) Cálculo de crímenes per cápita
+# Se suman todas las columnas de crímenes excepto la primera (nombre de la 
+# universidad) y la última (número de estudiantes)
+universidades$Tcrimenes <- rowSums(universidades[, -1])
+# Se calcula el coeficiente de crímenes per cápita
+universidades$Tcrimenesxcap <- universidades$Tcrimenes / 
+  universidades$Studentenrollment
+```  
+
+(b) Estandariza los datos por tipo de crimen
+
+```{r}
+# (b) Estandarización de datos por tipo de crimen
+datos_criminalidad <- universidades[, -c(1, ncol(universidades)-1, ncol(universidades))]
+datos_criminalidad_s <- scale(datos_criminalidad)
+```
+(c) Crea una matriz de distancias
+```{r}
+# (c) Creación de matriz de distancias
+matriz_de_distancias <- dist(datos_criminalidad_s)
+```
+(d) Construye una configuración MDS de las universidades utilizando la solución 
+clásica (coordenadas principales). Verifica el número de dimensiones pertinentes 
+y grafica las primeras dos dimensiones.
+
+```{r}
+# (d) Configuración MDS clásica
+mds_clasica <- cmdscale(matriz_de_distancias, k=2)
+
+mds_clasica_df <- data.frame(
+  Dim1 = mds_clasica[,1],
+  Dim2 = mds_clasica[,2],
+  University = universidades$UniversityCollege
+)
+
+# Visualización de MDS clásica
+ggplot(mds_clasica_df, aes(x = Dim1, y = Dim2, label = University)) +
+  geom_point(color = "blue", size = 2) +  # Mismo estilo que las otras
+  geom_text(vjust = -0.8, size = 3, check_overlap = TRUE) +  # Mismos parámetros
+  ggtitle("MDS Clásico - Configuración de Coordenadas Principales") +
+  xlab("Dim1") +
+  ylab("Dim2") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))  # Título centrado
+```
+
+
+(e) Construye una configuración MDS de las universidades utilizando el enfoque 
+de mínimos cuadrados, tomando como solución inicial la solución clásica y 
+considerando las transformaciones de tipo razón, intervalo y ordinal para las 
+disimilaridades. Compara los resultados obtenidos en cada modelo y justifica la 
+dimensionalidad adecuada de representación y gráfica las dos primeras
+dimensiones.
+
+
+```{r}
+# (e) MDS (mínimos cuadrados) con diferentes transformaciones
+
+# Solución inicial con MDS clásico
+mds_clasica_init <- cmdscale(matriz_de_distancias, k=2)
+
+# Las TRES transformaciones requeridas con inicialización clásica
+# Usando smacof::mds para evitar conflictos
+mds_razon <- smacof::mds(matriz_de_distancias, type = "ratio", init = mds_clasica_init)
+mds_intervalo <- smacof::mds(matriz_de_distancias, type = "interval", init = mds_clasica_init)
+mds_ordinal <- smacof::mds(matriz_de_distancias, type = "ordinal", init = mds_clasica_init)
+
+# Verificar la estructura de los objetos MDS
+cat("Estructura de mds_razon:\n")
+print(names(mds_razon))
+cat("\n")
+
+# Comparación sistemática de modelos
+comparacion_modelos <- data.frame(
+  Modelo = c("Razón", "Intervalo", "Ordinal"),
+  Stress = c(
+    if(!is.null(mds_razon$stress)) mds_razon$stress else NA,
+    if(!is.null(mds_intervalo$stress)) mds_intervalo$stress else NA,
+    if(!is.null(mds_ordinal$stress)) mds_ordinal$stress else NA
+  ),
+  RSQ = c(
+    if(!is.null(mds_razon$rsq)) mds_razon$rsq else NA,
+    if(!is.null(mds_intervalo$rsq)) mds_intervalo$rsq else NA,
+    if(!is.null(mds_ordinal$rsq)) mds_ordinal$rsq else NA
+  )
+)
+
+print("COMPARACIÓN DE MODELOS MDS:")
+print(comparacion_modelos)
+
+# Por si acaso calculamos el stress manualmente
+calcular_stress_manual <- function(mds_obj, dist_original) {
+  dist_mds <- dist(mds_obj$conf)
+  stress <- sqrt(sum((dist_mds - dist_original)^2) / sum(dist_original^2))
+  return(stress)
+}
+
+# Si los valores de stress están vacíos, calcular manualmente
+if (any(is.na(comparacion_modelos$Stress))) {
+  cat("\nCalculando stress manualmente...\n")
+  comparacion_modelos$Stress <- c(
+    calcular_stress_manual(mds_razon, matriz_de_distancias),
+    calcular_stress_manual(mds_intervalo, matriz_de_distancias),
+    calcular_stress_manual(mds_ordinal, matriz_de_distancias)
+  )
+  print(comparacion_modelos)
+}
+
+# Análisis de dimensionalidad (scree plot)
+dimensiones <- 1:5
+stress_por_dimension <- numeric(length(dimensiones))
+
+for (i in seq_along(dimensiones)) {
+  k <- dimensiones[i]
+  mds_temp <- smacof::mds(matriz_de_distancias, ndim = k, type = "ratio")
+  stress_por_dimension[i] <- if(!is.null(mds_temp$stress)) mds_temp$stress else 
+    calcular_stress_manual(mds_temp, matriz_de_distancias)
+}
+
+plot(dimensiones, stress_por_dimension, type = "b", 
+     main = "Scree Plot: Stress vs Dimensiones",
+     xlab = "Número de Dimensiones", ylab = "Stress",
+     pch = 19, col = "blue")
+grid()
+
+
+# Mostrar las tres gráficas
+tryCatch({
+  grid.arrange(
+    crear_grafica_mds(mds_razon, "MDS - Transformación Razón"),
+    crear_grafica_mds(mds_intervalo, "MDS - Transformación Intervalo"),
+    crear_grafica_mds(mds_ordinal, "MDS - Transformación Ordinal"),
+    ncol = 2
+  )
+}, error = function(e) {
+  cat("Error al crear gráficas:", e$message, "\n")
+  # Mostrar gráficas individualmente como alternativa
+  print(crear_grafica_mds(mds_razon, "MDS - Transformación Razón"))
+  print(crear_grafica_mds(mds_intervalo, "MDS - Transformación Intervalo"))
+  print(crear_grafica_mds(mds_ordinal, "MDS - Transformación Ordinal"))
+})
+
+# Justificación de dimensionalidad
+cat("\nJUSTIFICACIÓN DE DIMENSIONALIDAD ADECUADA:\n")
+current_stress <- if(!is.null(mds_razon$stress)) mds_razon$stress else stress_por_dimension[2]
+cat("Stress con 2 dimensiones:", round(current_stress, 4), "\n")
+cat("Criterio: Stress < 0.10 → ajuste bueno; < 0.15 → ajuste aceptable\n")
+
+if (current_stress < 0.10) {
+  cat("✓ 2 dimensiones proporcionan un BUEN ajuste\n")
+} else if (current_stress < 0.15) {
+  cat("✓ 2 dimensiones proporcionan un ajuste ACEPTABLE\n")
+} else {
+  cat("⚠ Considerar más de 2 dimensiones para mejor ajuste\n")
+}
+
+# Mostrar mejoras marginales
+cat("\nANÁLISIS DE MEJORAS MARGINALES:\n")
+for (i in 2:length(stress_por_dimension)) {
+  mejora <- stress_por_dimension[i-1] - stress_por_dimension[i]
+  cat(paste("De", i-1, "a", i, "dimensiones: mejora de stress =", 
+            round(mejora, 4), "\n"))
+}
+```
+
+
+(f) Compara las configuraciones MDS obtenidas con el enfoque clásico y de 
+mínimos cuadrados, ¿existen diferencias? ¿Cuáles son las conclusiones?
+
+```{r}
+
+# (f) Comparación de configuraciones MDS
+
+# 1. PREPARAR LAS CONFIGURACIONES A COMPARAR
+# Usar la configuración de transformación RAZÓN (la más común)
+mds_minimos_cuadrados <- mds_razon$conf
+
+# Configuración clásica
+mds_clasica_config <- mds_clasica
+
+# 2. ANÁLISIS DE PROC RUSTES (comparación objetiva)
+procrustes_analysis <- protest(mds_clasica_config, mds_minimos_cuadrados)
+
+cat("=== COMPARACIÓN OBJETIVA ENTRE MDS CLÁSICO Y MÍNIMOS CUADRADOS ===\n")
+cat("Correlación de Procrustes:", round(procrustes_analysis$t0, 4), "\n")
+cat("Significancia (p-value):", round(procrustes_analysis$signif, 4), "\n")
+
+# 3. GRÁFICA DE PROCRUSTES (superposición)
+plot(procrustes_analysis, main = "Superposición Procrustes: MDS Clásico vs Mínimos Cuadrados",
+     xlab = "Dim1", ylab = "Dim2")
+legend("topleft", legend = c("MDS Clásico", "MDS Mínimos Cuadrados"), 
+       col = c("blue", "red"), pch = c(1, 2))
+
+# 4. COMPARACIÓN DE STRESS Y BONDAD DE AJUSTE
+cat("\n=== COMPARACIÓN DE BONDAD DE AJUSTE ===\n")
+
+# Calcular stress para MDS clásico
+distancias_clasico <- dist(mds_clasica_config)
+stress_clasico <- sqrt(sum((distancias_clasico - matriz_de_distancias)^2) / 
+                       sum(matriz_de_distancias^2))
+
+stress_minimos <- mds_razon$stress
+
+cat("Stress MDS Clásico:", round(stress_clasico, 4), "\n")
+cat("Stress MDS Mínimos Cuadrados:", round(stress_minimos, 4), "\n")
+cat("Diferencia en stress:", round(stress_clasico - stress_minimos, 4), "\n")
+
+# 5. COMPARACIÓN VISUAL MEJORADA
+# Crear data frames unificados para comparación
+comparacion_df <- data.frame(
+  Universidad = universidades$UniversityCollege,
+  Clasico_Dim1 = mds_clasica_config[,1],
+  Clasico_Dim2 = mds_clasica_config[,2],
+  Minimos_Dim1 = mds_minimos_cuadrados[,1],
+  Minimos_Dim2 = mds_minimos_cuadrados[,2]
+)
+
+# Gráfica de comparación mejorada
+par(mfrow = c(1, 2))
+
+# MDS Clásico
+plot(comparacion_df$Clasico_Dim1, comparacion_df$Clasico_Dim2,
+     main = "MDS Clásico\n(Coordenadas Principales)",
+     xlab = "Dim1", ylab = "Dim2",
+     pch = 19, col = "blue", xlim = range(comparacion_df[, c(2,4)]),
+     ylim = range(comparacion_df[, c(3,5)]))
+text(comparacion_df$Clasico_Dim1, comparacion_df$Clasico_Dim2,
+     labels = comparacion_df$Universidad, pos = 3, cex = 0.7)
+grid()
+
+# MDS Mínimos Cuadrados
+plot(comparacion_df$Minimos_Dim1, comparacion_df$Minimos_Dim2,
+     main = paste("MDS Mínimos Cuadrados\n(Transformación Razón)\nStress =", 
+                 round(stress_minimos, 4)),
+     xlab = "Dim1", ylab = "Dim2",
+     pch = 17, col = "red", xlim = range(comparacion_df[, c(2,4)]),
+     ylim = range(comparacion_df[, c(3,5)]))
+text(comparacion_df$Minimos_Dim1, comparacion_df$Minimos_Dim2,
+     labels = comparacion_df$Universidad, pos = 3, cex = 0.7)
+grid()
+
+par(mfrow = c(1, 1))
+
+# 6. ANÁLISIS DE CORRELACIÓN ENTRE DIMENSIONES
+cat("\n=== CORRELACIÓN ENTRE DIMENSIONES ===\n")
+cor_dim1 <- cor(comparacion_df$Clasico_Dim1, comparacion_df$Minimos_Dim1)
+cor_dim2 <- cor(comparacion_df$Clasico_Dim2, comparacion_df$Minimos_Dim2)
+
+cat("Correlación Dimensión 1:", round(cor_dim1, 4), "\n")
+cat("Correlación Dimensión 2:", round(cor_dim2, 4), "\n")
+
+# 7. CONCLUSIONES DETALLADAS
+cat("\n=== CONCLUSIONES ===\n")
+
+if (procrustes_analysis$t0 > 0.95) {
+  cat("• Las configuraciones son ESENCIALMENTE IGUALES (correlación > 0.95)\n")
+  cat("• Las diferencias son solo por ROTACIÓN/REFLEXIÓN/ESCALA\n")
+} else if (procrustes_analysis$t0 > 0.85) {
+  cat("• Las configuraciones son MUY SIMILARES\n")
+  cat("• Los patrones de agrupamiento se mantienen\n")
+} else {
+  cat("• Existen diferencias SIGNIFICATIVAS entre las configuraciones\n")
+  cat("• Los métodos capturan aspectos distintos de los datos\n")
+}
+
+cat("• Stress MDS Clásico:", round(stress_clasico, 4), "\n")
+cat("• Stress MDS Mínimos Cuadrados:", round(stress_minimos, 4), "\n")
+
+if (abs(stress_clasico - stress_minimos) < 0.01) {
+  cat("• La bondad de ajuste es SIMILAR en ambos métodos\n")
+} else if (stress_minimos < stress_clasico) {
+  cat("• MDS Mínimos Cuadrados tiene MEJOR ajuste\n")
+} else {
+  cat("• MDS Clásico tiene MEJOR ajuste\n")
+}
+
+# 8. IDENTIFICACIÓN DE UNIVERSIDADES CON MAYORES DIFERENCIAS
+distancias_procrustes <- diag(procrustes_analysis$Yrot - procrustes_analysis$X)
+universidades_diferentes <- data.frame(
+  Universidad = comparacion_df$Universidad,
+  Distancia_Procrustes = round(sqrt(rowSums((procrustes_analysis$Yrot - procrustes_analysis$X)^2)), 4)
+)
+
+cat("\nUniversidades con mayores diferencias entre configuraciones:\n")
+print(universidades_diferentes[order(-universidades_diferentes$Distancia_Procrustes), ])
+```
+ 
+
+**Problema 3**
+
+Una situación muy habitual en el análisis multivariado es disponer de un 
+conjunto de datos mixtos, es decir, un conjunto de individuos sobre los que se 
+han observado tanto variables cuantitativas como cualitativas (o categóricas). 
+En estos casos es de gran utilidad la distancia de Gower, cuyo cuadrado se 
+define como $\delta_{ij}^2 = 1 - s_{ij}$ donde
+
+$$s_{ij} = \cfrac {\sum_{h=1}^{p_1}(1 - |x_{ih} - x_{jh}|/G_h)+ a + \alpha}
+{p_1 + (p_2 - d) + p_3}$$
+
+es el coeficiente de similaridad de Gower; $p_1$ es el número de variables 
+cuantitativas continuas, $p_2$ es el número de variables binarias, $p_3$ es el 
+número de variables cualitativas (no binarias), $a$ es el número de 
+coincidencias (1,1) en las variables binarias, $d$ es el número de coincidencias 
+(0,0) en las variables binarias, $\alpha$ es el número de coincidencias en las 
+variables cualitativas (no binarias) y $G_h$ es el rango (o recorrido) de la 
+h-ésima variable cuantiativa.
+
+Si $p_1 = p_3 = 0$, entonces $s_{ij}$ de la expresión de arriba coincide con el 
+coeficiente de similaridad de Jaccard. Si se consideran las variables binarias 
+como categoricas (es decir, $p_1 = p_2 = 0$) entonces $s_{ij}$ coincide con el 
+coeficiente de similaridad de Sokal-Michener.
+La siguiente tabla contiene la información sobre 50 jugadores de futbol de la 
+liga española (temporada 2006/2007).
+Las variables observadas son
+
+- $X_1$ = número de goles marcados
+
+- $X_2$ = edad (años)
+
+- $X_3$ = altura(m)
+
+- $X_4$ = peso (kg)
+
+- $X_5$ = pierna buena del jugado (1=derecha,0=izquierda)
+
+- $X_6$ = nacionalidad (1=Argentina,2=Brasil,3=Camerún,4=Italia,5=España,
+6=Francia,7=Uruguay,8=Portugal,9=Inglaterra)
+
+- $X_7$ = tipo de estudios (1=sin estudios,2= básicos,3=medios,4=superiores)
+
+(a) Obtenga la matriz de distancias de Gower entre estos jugadores:
+
+| Jugador         | $X_1$ | $X_2$| $X_3$  | $X_4$| $X_5$  | $X_6$ | $X_7$|
+|-----------------|-------|------|--------|------|--------|-------|------|
+|1. Ronaldinho    | 15    | 26   | 1.78   | 71   | 1      | 2     | 1    |
+|2. Eto'o         | 21    | 25   | 1.8    | 75   | 0      | 3     | 2    |
+|3. Xavi          |  6    | 26   | 1.7    | 68   | 0      | 5     | 4    |
+|4. Messi         |  7    | 19   | 1.69   | 67   | 0      | 1     | 3    |
+|5. Puyol         |  1    | 28   | 1.78   | 78   | 0      | 5     | 3    |
+|6. Raúl          |  7    | 29   | 1.8    | 73.5 | 1      | 5     | 3    |
+|7. Ronaldo       | 18    | 30   | 1.83   | 82   | 0      | 2     | 1    |
+|8. Beckham       |  4    | 31   | 1.8    | 67   | 0      | 9     | 3    |
+|9. Casillas      |  0    | 25   | 1.85   | 70   | 0      | 5     | 4    |
+|10. Cannavaro    |  0    | 33   | 1.76   | 75.5 | 0      | 4     | 2    |
+|11. Torres       | 24    | 22   | 1.83   | 70   | 0      | 5     | 4    |
+|12. Agüero       | 14    | 18   | 1.72   | 68   | 0      | 1     | 3    |
+|13. Maxi         | 10    | 25   | 1.8    | 79   | 0      | 1     | 3    |
+|14. Pablo        |  3    | 25   | 1.92   | 80   | 0      | 5     | 4    |
+|15. Maniche      |  3    | 29   | 1.73   | 69   | 0      | 8     | 2    |
+|16. Morientes    | 13    | 30   | 1.86   | 79   | 0      | 5     | 3    |
+|17. Joaquin      |  5    | 25   | 1.79   | 75   | 0      | 5     | 4    |
+|18. Villa        | 22    | 24   | 1.75   | 69   | 0      | 5     | 3    |
+|19. Ayala        |  1    | 33   | 1.77   | 75.5 | 0      | 1     | 1    |
+|20. Cañizares    |  0    | 36   | 1.81   | 78   | 1      | 5     | 3    |
+|21. Jesús Navas  |  2    | 20   | 1.7    | 60   | 0      | 5     | 3    |
+|22. Puerta       |  6    | 21   | 1.83   | 74   | 1      | 5     | 3    |
+|23. Javi Navarro |  7    | 32   | 1.82   | 75   | 0      | 5     | 3    |
+|24. Daniel Alves |  2    | 23   | 1.71   | 64   | 0      | 2     | 2    |
+|25. Kanouté      | 12    | 29   | 1.92   | 82   | 1      | 6     | 1    |
+|26. Valerón      |  9    | 31   | 1.84   | 71   | 0      | 5     | 3    |
+|27. Arizmendi    |  8    | 22   | 1.92   | 78   | 0      | 5     | 3    |
+|28. Capdevila    |  3    | 28   | 1.81   | 79   | 1      | 5     | 4    |
+|29. Riki         |  7    | 26   | 1.86   | 80   | 0      | 5     | 3    |
+|30. Coloccini    |  2    | 24   | 1.82   | 78   | 1      | 1     | 2    |
+|31. Riquelme     | 10    | 28   | 1.82   | 75   | 0      | 1     | 2    |
+|32. Forlán       | 17    | 27   | 1.72   | 75   | 0      | 7     | 3    |
+|33. Cani         |  4    | 25   | 1.75   | 69.5 | 0      | 5     | 3    |
+|34. Javi Venta   |  0    | 30   | 1.8    | 73   | 1      | 5     | 3    |
+|35. Tachinardini |  4    | 31   | 1.87   | 80   | 1      | 4     | 4    |
+|36. Pandiani     |  6    | 30   | 1.84   | 74   | 0      | 7     | 1    |
+|37. Tamudo       | 10    | 28   | 1.77   | 74   | 0      | 5     | 3    |
+|38. De la Peña   |  2    | 30   | 1.69   | 69   | 0      | 5     | 3    |
+|39. Luis García  |  8    | 25   | 1.8    | 68   | 0      | 5     | 3    |
+|40. Jonathan     |  4    | 21   | 1.8    | 72   | 1      | 5     | 3    |
+|41. Aimar        |  6    | 26   | 1.68   | 60   | 1      | 1     | 2    |
+|42. Diego Milito |  9    | 27   | 1.81   | 78   | 0      | 1     | 2    |
+|43. Savio        |  3    | 32   | 1.71   | 68   | 1      | 2     | 2    |
+|44. Sergio García|  7    | 23   | 1.76   | 69   | 0      | 5     | 3    |
+|45. Zapater      |  5    | 21   | 1.73   | 70.5 | 0      | 5     | 3    |
+|46. Edú          |  6    | 27   | 1.82   | 74   | 1      | 2     | 3    |
+|47. Juanito      |  2    | 30   | 1.83   | 80   | 0      | 5     | 4    |
+|48. Melli        |  5    | 22   | 1.81   | 78   | 0      | 5     | 3    |
+|49. Capi         |  7    | 29   | 1.75   | 73   | 0      | 5     | 2    |
+|50. Doblas       |  0    | 25   | 1.84   | 78   | 0      | 5     | 3    |
+
+: Variables observadas sobre 50 jugadores de futbol de la liga española 
+(temporada 2006/2007).
+
+```{r}
+jugadores <- data.frame(
+  x1 = c(15,21,6,7,1,7,18,4,0,0,24,14,10,3,3,13,5,22,1,0,2,6,7,2,12,
+          9,8,3,7,2,10,17,4,0,4,6,10,2,8,4,6,9,3,7,5,6,2,5,7,0),
+  x2 = c(26,25,26,19,28,29,30,31,25,33,22,18,25,25,29,30,25,24,33,36,
+         20,21,32,23,29,31,22,28,26,24,28,27,25,30,31,30,28,30,25,21,
+         26,27,32,23,21,27,30,22,29,25),
+  x3 = c(1.78,1.8,1.7,1.69,1.78,1.8,1.83,1.8,1.85,1.76,1.83,1.72,1.8,1.92,1.73,
+          1.86,1.79,1.75,1.77,1.81,1.7,1.83,1.82,1.71,1.92,1.84,1.92,1.81,1.86,1.82,
+          1.82,1.72,1.75,1.8,1.87,1.84,1.77,1.69,1.8,1.8,1.68,1.81,1.71,1.76,1.73,
+          1.82,1.83,1.81,1.75,1.84),
+  x4 = c(71,75,68,67,78,73.5,82,67,70,75.5,70,68,79,80,69,79,75,69,75.5,78,  
+          60,74,75,64,82,71,78,79,80,78,75,75,69.5,73,80,74,74,69,68,72,
+          60,78,68,69,70.5,74,80,78,73,78), 
+  x5 = c(1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,1,
+         0,0,1,0,1,0,0,0,1,1,0,0,0,0,1,1,0,1,0,0,1,0,0,0,0),
+  x6 = c(2,3,5,1,5,5,2,9,5,4,5,1,1,5,8,5,5,5,1,5,5,5,5,2,6,
+          5,5,5,5,1,1,7,5,5,4,7,5,5,5,5,1,1,2,5,5,2,5,5,5,5),
+  x7<-c(1,2,4,3,3,3,1,3,4,2,4,3,3,4,2,3,4,3,1,3,3,3,3,2,1,
+        3,3,4,3,2,2,3,3,3,4,1,3,3,3,3,2,2,2,3,3,3,4,3,2,3)
+)
+
+nombres_jugadores <- c("Ronaldinho", "Eto'o", "Xavi", "Messi", "Puyol", "Raúl", "Ronaldo", 
+                      "Beckham", "Casillas", "Cannavaro", "Torres", "Agüero", "Maxi", 
+                      "Pablo", "Maniche", "Morientes", "Joaquin", "Villa", "Ayala", 
+                      "Cañizares", "Jesús Navas", "Puerta", "Javi Navarro", "Daniel Alves", 
+                      "Kanouté", "Valerón", "Arizmendi", "Capdevila", "Riki", "Coloccini", 
+                      "Riquelme", "Forlán", "Cani", "Javi Venta", "Tachinardini", "Pandiani", 
+                      "Tamudo", "De la Peña", "Luis García", "Jonathan", "Aimar", "Diego Milito", 
+                      "Savio", "Sergio García", "Zapater", "Edú", "Juanito", "Melli", "Capi", 
+                      "Doblas")
+
+# Convertir a factores las variables categóricas y binarias
+
+jugadores$x5 <- as.factor(jugadores$x5)
+jugadores$x6 <- as.factor(jugadores$x6)
+jugadores$x7 <- as.factor(jugadores$x7)
+
+str(jugadores)
+
+# Calcular matriz de distancias de Gower
+
+gower_dist <- daisy(jugadores, metric = "gower")
+
+#Representación de los jugadores en coordenadas principales. Determine cuál es el 
+#porcentaje de variabilidad explicado por las dos primeras coordenadas 
+#principales. ¿Qué puede decir de las semejanzas entre jugadores?
+mds_gower <- cmdscale(gower_dist, k=2, eig=TRUE)
+mds_gower_df <- as.data.frame(mds_gower$points)
+mds_gower_df$Jugador <- nombres_jugadores
+colnames(mds_gower_df)[1:2] <- c("Dim1", "Dim2")
+
+#colnames(mds_gower_df)[1:2] <- c("Dim1", "Dim2")
+# Porcentaje de variabilidad explicado por las dos primeras coordenadas
+eigenvalues <- mds_gower$eig
+
+var_explained_dim1 <- eigenvalues[1] / sum(eigenvalues[eigenvalues > 0]) * 100
+var_explained_dim2 <- eigenvalues[2] / sum(eigenvalues[eigenvalues > 0]) * 100
+var_explained_total <- var_explained_dim1 + var_explained_dim2
+
+cat("Varianza explicada por Dimensión 1:", round(var_explained_dim1, 2), "%\n")
+cat("Varianza explicada por Dimensión 2:", round(var_explained_dim2, 2), "%\n")
+cat("Varianza explicada TOTAL por 2 dimensiones:", round(var_explained_total, 2), "%\n")
+
+```
+(b) Utilizando la matriz de distancias de Gower del inciso anterior obtenga una 
+representación de los jugadores en coordenadas principales. Determine cuál es el 
+porcentaje de variabilidad explicado por las dos primeras coordenadas 
+principales. ¿Qué puede decir de las semejanzas entre jugadores?
+
+```{r}
+ggplot(mds_gower_df, aes(x = Dim1, y = Dim2, label = Jugador)) +
+  geom_point(color = "blue", alpha = 0.7) +
+  geom_text(vjust = -0.5, size = 2.5, check_overlap = TRUE) +
+  ggtitle(paste("MDS con Distancia de Gower -", round(var_explained_total, 1), "% de varianza explicada")) +
+  xlab(paste("Dim1 (", round(var_explained_dim1, 1), "%)")) +
+  ylab(paste("Dim2 (", round(var_explained_dim2, 1), "%)")) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+# Análisis de semejanzas entre jugadores
+cat("\n=== INTERPRETACIÓN DE SEMEJANZAS ENTRE JUGADORES ===\n")
+
+# 1. Calcular distancias en el espacio MDS para identificar grupos
+distancias_mds <- dist(mds_gower_df[, c("Dim1", "Dim2")])
+
+# 2. Identificar jugadores más similares (menor distancia)
+matriz_distancias <- as.matrix(distancias_mds)
+diag(matriz_distancias) <- NA  # Ignorar diagonal
+
+# Encontrar pares más similares
+pares_similares <- which(matriz_distancias == min(matriz_distancias, na.rm = TRUE), arr.ind = TRUE)
+jugador1 <- nombres_jugadores[pares_similares[1,1]]
+jugador2 <- nombres_jugadores[pares_similares[1,2]]
+distancia_min <- min(matriz_distancias, na.rm = TRUE)
+
+cat("Par de jugadores MÁS SIMILARES:\n")
+cat("-", jugador1, "y", jugador2, "\n")
+cat("- Distancia:", round(distancia_min, 4), "\n\n")
+
+# 3. Análisis de agrupamientos visuales
+cat("OBSERVACIONES SOBRE AGRUPAMIENTOS:\n")
+
+# Dividir en cuadrantes para análisis
+centro_x <- median(mds_gower_df$Dim1)
+centro_y <- median(mds_gower_df$Dim2)
+
+cuadrante1 <- mds_gower_df[mds_gower_df$Dim1 > centro_x & mds_gower_df$Dim2 > centro_y, "Jugador"]
+cuadrante2 <- mds_gower_df[mds_gower_df$Dim1 < centro_x & mds_gower_df$Dim2 > centro_y, "Jugador"]
+cuadrante3 <- mds_gower_df[mds_gower_df$Dim1 < centro_x & mds_gower_df$Dim2 < centro_y, "Jugador"]
+cuadrante4 <- mds_gower_df[mds_gower_df$Dim1 > centro_x & mds_gower_df$Dim2 < centro_y, "Jugador"]
+
+cat("Jugadores en cuadrante superior derecho (posiblemente delanteros/atacantes):\n")
+print(cuadrante1)
+
+cat("\nJugadores en cuadrante superior izquierdo:\n")
+print(cuadrante2)
+
+# 4. Análisis de características por posición en el mapa
+cat("\n=== CARACTERÍSTICAS POR POSICIÓN EN EL ESPACIO MDS ===\n")
+
+# Ejemplo: Analizar extremos
+jugadores_izquierda <- mds_gower_df[order(mds_gower_df$Dim1)[1:5], "Jugador"]
+jugadores_derecha <- mds_gower_df[order(-mds_gower_df$Dim1)[1:5], "Jugador"]
+
+cat("Jugadores en EXTREMA IZQUIERDA (posiblemente defensas/porteros):\n")
+print(jugadores_izquierda)
+
+cat("\nJugadores en EXTREMA DERECHA (posiblemente delanteros):\n")
+print(jugadores_derecha)
+
+# 5. Evaluación de la calidad de la representación
+cat("\n=== EVALUACIÓN DE LA REPRESENTACIÓN ===\n")
+cat("Varianza total explicada por 2 dimensiones:", round(var_explained_total, 1), "%\n")
+
+if (var_explained_total > 60) {
+  cat("✓ La representación en 2D captura adecuadamente las diferencias entre jugadores\n")
+} else if (var_explained_total > 40) {
+  cat("⚠ La representación en 2D es aceptable pero podría perderse información\n")
+} else {
+  cat("✗ La representación en 2D es limitada, se recomienda más dimensiones\n")
+}
+
+# 6. Gráfica final con análisis visual mejorado
+ggplot(mds_gower_df, aes(x = Dim1, y = Dim2, label = Jugador)) +
+  geom_point(aes(color = ifelse(Dim1 > centro_x, "Derecha", "Izquierda")), 
+             size = 3, alpha = 0.7) +
+  geom_hline(yintercept = centro_y, linetype = "dashed", alpha = 0.5) +
+  geom_vline(xintercept = centro_x, linetype = "dashed", alpha = 0.5) +
+  geom_text_repel(size = 2.5, max.overlaps = 20) +
+  scale_color_manual(values = c("Izquierda" = "blue", "Derecha" = "red")) +
+  ggtitle(paste("Análisis MDS de Jugadores -", round(var_explained_total, 1), "% varianza")) +
+  xlab(paste("Dim1 (", round(var_explained_dim1, 1), "%)")) +
+  ylab(paste("Dim2 (", round(var_explained_dim2, 1), "%)")) +
+  labs(color = "Posición Horizontal") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5),
+        legend.position = "bottom")
+```
+Aunado a las explicaciones que se vierten en el código de R podemos darnos cuenta
+que si bien las 2 dimensiones no explican una gran cantidad de varianza 
+(alrededor del 45%), la representación gráfica permite identificar
+Jugadores similares basados en sus características físicas y de rendimiento, sin embargo
+no todas son precisas.
